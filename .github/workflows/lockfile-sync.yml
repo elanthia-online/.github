@@ -52,14 +52,18 @@ jobs:
             bin/lockfile-check
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      # The checker's own Ruby, the one self-check tests it under. The
+      # target's .ruby-version is only data here, so a Ruby the action can't
+      # install yet doesn't stop the check (or its skip) from running.
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
-          working-directory: ${{ inputs.directory }}
+          ruby-version: '4.0'
       - name: Check Gemfile.lock and .ruby-version against the reference
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           REFERENCE: ${{ inputs.reference }}
           DIR: ${{ inputs.directory }}
         run: .lockfile-sync/bin/lockfile-check

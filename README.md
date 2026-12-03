@@ -48,7 +48,8 @@ lich-5 is the reference for gem versions. Every other Ruby repo locks the gems i
   ```
 
   It needs lich-5's Bundler version installed and prints the `gem install` command if it isn't.
-- Every repo that calls `ruby-ci.yml` gets the check as its `lockfile` job; lich-5 skips it, being the reference. A repo that needs to opt out passes `lockfile-reference: ''`.
+- Every repo that calls `ruby-ci.yml` gets the check as its `lockfile` job; lich-5 skips it, being the reference. A repo that needs to opt out passes `lockfile-reference: ''`. The job's `lockfile-reference` must be `OWNER/REPO[@REF]`, and a file or directory by that name in the repo fails the check instead of standing in for the reference.
+- When the check fails, the job summary gives the command that fixes it, with the reference and directory that were checked.
 - On a pull request, the check fails only if the PR adds drift. A Dependabot bump of a shared gem fails, for example, because that fix belongs in lich-5. Drift the base branch already has is reported but doesn't fail, so a lich-5 update never blocks unrelated PRs.
 - On a push to the default branch, any drift fails.
 - `lockfile-drift.yml` checks every repo against lich-5's `main` daily, so a lich-5 update shows up here as a failed run for each repo it leaves behind. Add a repo to its list when it starts calling `ruby-ci.yml`.

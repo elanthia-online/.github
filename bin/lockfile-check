@@ -2,12 +2,20 @@
 # CI wrapper around bin/sync-lockfile --check, shared by ruby-ci.yml's
 # lockfile job, lockfile-sync.yml and lockfile-drift.yml.
 #
-#   REFERENCE=OWNER/REPO[@REF]|DIR  DIR=.  EVENT=pull_request  PR_BASE=<sha>  bin/lockfile-check
+#   REFERENCE=OWNER/REPO[@REF]|DIR  DIR=.  EVENT=pull_request  PR_BASE=<sha>
+#   DEFAULT_BRANCH=main  REMOTE_REFERENCE=1  bin/lockfile-check
 #
 # REFERENCE  where the reference Gemfile.lock and .ruby-version come from;
-#            empty turns the check off. When it names the repository being
-#            checked (GITHUB_REPOSITORY), there is nothing to compare and the
-#            check is skipped, so lich-5 can call ruby-ci.yml like any repo.
+#            empty turns the check off. When it is the repository being
+#            checked (GITHUB_REPOSITORY), bare or at DEFAULT_BRANCH, there is
+#            nothing to compare and the check is skipped, so lich-5 can call
+#            ruby-ci.yml like any repo. Any other ref of the same repository
+#            is compared like any reference.
+# REMOTE_REFERENCE
+#            when set, REFERENCE must be OWNER/REPO[@REF] and nothing by that
+#            name may exist in the working directory: sync-lockfile reads a
+#            reference that exists as a directory instead of fetching it, so
+#            a checked-in directory could otherwise stand in for lich-5.
 # DIR        directory of the Gemfile.lock to check (default .).
 # EVENT, PR_BASE
 #            on a pull_request with a base commit, only drift the pull request
@@ -20,7 +28,8 @@
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/sync-lockfile"
-REFERENCE=${REFERENCE-elanthia-online/lich-5@main}
+default_reference=elanthia-online/lich-5@main
+REFERENCE=${REFERENCE-$default_reference}
 DIR=${DIR:-.}
 EVENT=${EVENT:-}
 PR_BASE=${PR_BASE:-}
@@ -31,7 +40,8 @@ if [ -z "$REFERENCE" ]; then
   echo "Lockfile check turned off (empty reference)."
   exit 0
 fi
-if [ -n "${GITHUB_REPOSITORY:-}" ] && [ "${REFERENCE%%@*}" = "$GITHUB_REPOSITORY" ]; then
+if [ -n "${GITHUB_REPOSITORY:-}" ] && { [ "$REFERENCE" = "$GITHUB_REPOSITORY" ] ||
+  { [ -n "${DEFAULT_BRANCH:-}" ] && [ "$REFERENCE" = "$GITHUB_REPOSITORY@$DEFAULT_BRANCH" ]; }; }; then
   echo "$GITHUB_REPOSITORY is the reference; nothing to compare."
   exit 0
 fi
@@ -40,7 +50,16 @@ out="$tmp/lockfile-sync.txt"
 : > "$out"
 args=(--check --reference "$REFERENCE")
 status=0
-if [ "$EVENT" = "pull_request" ] && [ -n "$PR_BASE" ]; then
+if [ -n "${REMOTE_REFERENCE:-}" ]; then
+  if ! [[ "$REFERENCE" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(@[^[:space:]]+)?$ ]]; then
+    echo "The reference must be OWNER/REPO[@REF] here, got '$REFERENCE'." | tee -a "$out"
+    status=2
+  elif [ -e "$REFERENCE" ]; then
+    echo "A local path named '$REFERENCE' exists and would be read instead of the remote reference; rename or remove it." | tee -a "$out"
+    status=2
+  fi
+fi
+if [ "$status" -eq 0 ] && [ "$EVENT" = "pull_request" ] && [ -n "$PR_BASE" ]; then
   # A failed fetch is reported like a script error (exit 2), never as drift,
   # even if git exits 1. Its output only goes into the summary when it fails.
   fetch_log="$tmp/lockfile-base-fetch.txt"
@@ -69,6 +88,10 @@ if [ "$status" -eq 0 ]; then
 fi
 # Exit 1 is drift; any other failure means the check couldn't run.
 if [ "$status" -eq 1 ]; then
+  # The fix runs sync-lockfile against the same reference and directory.
+  fix_args=
+  [ "$REFERENCE" = "$default_reference" ] || fix_args+=" --reference $(printf '%q' "$REFERENCE")"
+  [ "$DIR" = . ] || fix_args+=" $(printf '%q' "$DIR")"
   {
     echo "### Gemfile.lock is not aligned with $REFERENCE"
     echo '```'
@@ -76,7 +99,7 @@ if [ "$status" -eq 1 ]; then
     echo '```'
     echo 'To align it, run this in the repository and commit the result:'
     echo '```'
-    echo 'curl -fsSL https://raw.githubusercontent.com/elanthia-online/.github/main/bin/sync-lockfile | ruby -'
+    echo "curl -fsSL https://raw.githubusercontent.com/elanthia-online/.github/main/bin/sync-lockfile | ruby -$fix_args"
     echo '```'
   } >> "$summary"
   echo "::error::Gemfile.lock is not aligned with $REFERENCE; see the job summary."

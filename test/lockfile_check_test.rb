@@ -28,7 +28,8 @@ class LockfileCheckTest < Minitest::Test
   # [stdout+stderr, exit status].
   def run_check(env, chdir = @tmp)
     base = { 'RUNNER_TEMP' => @tmp, 'GITHUB_STEP_SUMMARY' => @summary, 'GITHUB_REPOSITORY' => 'elanthia-online/dr-scripts',
-             'EVENT' => nil, 'PR_BASE' => nil, 'DIR' => nil, 'REFERENCE' => nil }
+             'EVENT' => nil, 'PR_BASE' => nil, 'DIR' => nil, 'REFERENCE' => nil, 'DEFAULT_BRANCH' => nil,
+             'REMOTE_REFERENCE' => nil }
     out, status = Open3.capture2e(base.merge(env), SCRIPT, chdir: chdir)
     [out, status.exitstatus]
   end
@@ -46,9 +47,20 @@ class LockfileCheckTest < Minitest::Test
     assert_match(/turned off/, out)
   end
 
+  # A directory in +root+ named like the OWNER/REPO[@REF] +name+, holding
+  # +files+'s Gemfile.lock and .ruby-version. sync-lockfile reads a reference
+  # that exists as a directory instead of fetching it, so tests use this to
+  # stand in for a remote reference offline.
+  def local_copy_named(root, name, files)
+    dir = File.join(root, name)
+    FileUtils.mkdir_p(File.dirname(dir))
+    FileUtils.cp_r(files, dir)
+    dir
+  end
+
   def test_reference_repo_skips_itself
     out, status = run_check('REFERENCE' => 'elanthia-online/lich-5@main', 'GITHUB_REPOSITORY' => 'elanthia-online/lich-5',
-                            'DIR' => drifted_copy)
+                            'DEFAULT_BRANCH' => 'main', 'DIR' => drifted_copy)
     assert_equal 0, status
     assert_match(/is the reference/, out)
   end
@@ -57,6 +69,33 @@ class LockfileCheckTest < Minitest::Test
     _, status = run_check('REFERENCE' => 'elanthia-online/lich-5', 'GITHUB_REPOSITORY' => 'elanthia-online/lich-5',
                           'DIR' => drifted_copy)
     assert_equal 0, status
+  end
+
+  # An explicit ref other than the default branch is a real comparison, even
+  # in the reference repo itself (lockfile-sync.yml documents @REF).
+  def test_reference_repo_with_another_ref_is_still_compared
+    local_copy_named(@tmp, 'owner/repo@v1', REFERENCE)
+    out, status = run_check('REFERENCE' => 'owner/repo@v1', 'GITHUB_REPOSITORY' => 'owner/repo', 'DEFAULT_BRANCH' => 'main',
+                            'DIR' => drifted_copy)
+    assert_equal 1, status, out
+    assert_match(/gem rake/, out)
+  end
+
+  # ruby-ci.yml and lockfile-drift.yml set REMOTE_REFERENCE: a directory in the
+  # checked-out repo named like the reference must not stand in for it.
+  def test_remote_reference_refuses_a_local_directory_of_the_same_name
+    drifted = drifted_copy
+    local_copy_named(@tmp, 'elanthia-online/lich-5@main', drifted)
+    out, status = run_check('REFERENCE' => 'elanthia-online/lich-5@main', 'REMOTE_REFERENCE' => '1', 'DIR' => drifted)
+    assert_equal 2, status, out
+    assert_match(/local path/, out)
+    assert_match(/Couldn't check/, File.read(@summary))
+  end
+
+  def test_remote_reference_refuses_a_directory_reference
+    out, status = run_check('REFERENCE' => REFERENCE, 'REMOTE_REFERENCE' => '1', 'DIR' => ALIGNED)
+    assert_equal 2, status, out
+    assert_match(%r{OWNER/REPO}, out)
   end
 
   def test_aligned_exits_0_and_writes_no_summary
@@ -72,6 +111,23 @@ class LockfileCheckTest < Minitest::Test
     summary = File.read(@summary)
     assert_match(/not aligned with/, summary)
     assert_match(%r{raw\.githubusercontent\.com/elanthia-online/\.github/main/bin/sync-lockfile \| ruby -}, summary)
+  end
+
+  # The printed fix names the reference and directory that were checked, and
+  # stays the bare command for the defaults.
+  def test_fix_command_names_a_custom_reference_and_directory
+    drifted = drifted_copy
+    _, status = run_check('REFERENCE' => REFERENCE, 'DIR' => drifted)
+    assert_equal 1, status
+    assert_includes File.read(@summary), "| ruby - --reference #{REFERENCE} #{drifted}\n"
+  end
+
+  def test_fix_command_is_bare_for_the_default_reference_and_directory
+    work = drifted_copy
+    local_copy_named(work, 'elanthia-online/lich-5@main', REFERENCE)
+    out, status = run_check({ 'REFERENCE' => 'elanthia-online/lich-5@main' }, work)
+    assert_equal 1, status, out
+    assert_includes File.read(@summary), "/bin/sync-lockfile | ruby -\n"
   end
 
   def test_bad_reference_exits_2_not_1
