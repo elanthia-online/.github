@@ -4,7 +4,7 @@
 #   uses: elanthia-online/.github/.github/workflows/ruby-ci.yml@<commit-sha>
 #
 # The caller keeps its own `ci-gate` job, which is the only required status
-# check. Jobs here never skip at the job level: when nothing relevant changed
+# check; it needs this workflow's result, so every job here counts. Jobs here never skip at the job level: when nothing relevant changed
 # they skip their expensive steps and still report success, so a required
 # check can never hang waiting for a run that was filtered out.
 name: Ruby CI (shared)
@@ -20,6 +20,10 @@ on:
         description: "Run bundle exec rspec here. Repos with special test setup run their own test job instead."
         type: boolean
         default: true
+      lockfile-reference:
+        description: "OWNER/REPO[@REF] whose Gemfile.lock and .ruby-version this repo must align with (see bin/sync-lockfile); empty turns the lockfile check off"
+        type: string
+        default: elanthia-online/lich-5@main
 
 permissions:
   contents: read
@@ -156,3 +160,33 @@ jobs:
       - name: Tests skipped
         if: needs.changes.outputs.test != 'true'
         run: echo "Only documentation or metadata changed; tests skipped."
+
+  # Gemfile.lock and .ruby-version aligned with lich-5's (bin/lockfile-check).
+  # On a PR only drift the PR adds fails; on a push any drift fails. Skipped
+  # in the reference repo itself.
+  lockfile:
+    name: lockfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The scripts come from this workflow's own commit, so a caller pinned
+      # to a SHA runs the scripts from that SHA.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .lockfile-sync
+          sparse-checkout: |
+            bin/sync-lockfile
+            bin/lockfile-check
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+      - name: Check Gemfile.lock and .ruby-version against the reference
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          REFERENCE: ${{ inputs.lockfile-reference }}
+        run: .lockfile-sync/bin/lockfile-check

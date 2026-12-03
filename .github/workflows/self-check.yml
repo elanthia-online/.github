@@ -1,6 +1,7 @@
 # Keeps this repository consistent: the RuboCop hashes in ruby-ci.yml must
 # match rubocop/, every ruleset definition must be valid JSON, and
-# bin/sync-lockfile and the lockfile-sync workflow must work. The ci-gate job
+# bin/sync-lockfile, bin/lockfile-check and the lockfile-sync workflow must
+# work. The ci-gate job
 # is named ci-gate because this repo's own ruleset requires a check by that
 # name.
 name: self-check
@@ -27,7 +28,7 @@ jobs:
           for f in rulesets/*.json; do jq -e . "$f" > /dev/null && echo "valid JSON: $f"; done
 
   sync-lockfile:
-    name: sync-lockfile tests
+    name: lockfile script tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,10 +39,12 @@ jobs:
           ruby-version: '4.0'
       # Includes two tests that run `bundle lock` against rubygems.org.
       - run: ruby test/sync_lockfile_test.rb
+      - run: ruby test/lockfile_check_test.rb
 
   # Runs the shared workflow the way a repo calls it, against fixtures, so a
   # change that breaks it (its own checkout by job.workflow_sha, say) fails
-  # here before any repo pins it.
+  # here before any repo pins it. ruby-ci.yml's lockfile job uses the same
+  # checkout and script.
   lockfile-sync-workflow:
     uses: ./.github/workflows/lockfile-sync.yml
     with:

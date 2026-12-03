@@ -1,16 +1,19 @@
 # Shared check that a repository's Gemfile.lock and .ruby-version are aligned
-# with lich-5's; see bin/sync-lockfile for what "aligned" means.
+# with lich-5's; see bin/sync-lockfile for what "aligned" means and
+# bin/lockfile-check for how CI runs it.
 #
-# Called from each repo's ci.yml, pinned by full commit SHA, and listed in
-# that repo's ci-gate `needs`:
+# Repos that call ruby-ci.yml already get this check as its lockfile job. This
+# standalone copy is for a Ruby repo that doesn't use ruby-ci.yml: call it from
+# the repo's ci.yml, pinned by full commit SHA, and list it in ci-gate `needs`:
 #   lockfile:
 #     uses: elanthia-online/.github/.github/workflows/lockfile-sync.yml@<commit-sha>
 #
 # On a pull request it fails only for drift the PR adds, judged against the
 # base branch, so a lich-5 update never fails an unrelated PR while a PR that
 # moves a shared gem away from lich-5 (a Dependabot bump, say) still fails.
-# On any other event it fails for all drift: a scheduled run is how a repo
-# learns that lich-5 has moved. Either way the fix is to run, in the repo:
+# On any other event it fails for all drift. lockfile-drift.yml in this repo
+# checks every repo daily, which is how a lich-5 update gets noticed. Either
+# way the fix is to run, in the repo:
 #   curl -fsSL https://raw.githubusercontent.com/elanthia-online/.github/main/bin/sync-lockfile | ruby -
 name: Lockfile sync (shared)
 
@@ -37,14 +40,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The script comes from this workflow's own commit, so a caller pinned
-      # to a SHA runs the script from that SHA.
+      # The scripts come from this workflow's own commit, so a caller pinned
+      # to a SHA runs the scripts from that SHA.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: .lockfile-sync
-          sparse-checkout: bin/sync-lockfile
+          sparse-checkout: |
+            bin/sync-lockfile
+            bin/lockfile-check
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
@@ -57,62 +62,4 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           REFERENCE: ${{ inputs.reference }}
           DIR: ${{ inputs.directory }}
-        run: |
-          set -euo pipefail
-          script="$GITHUB_WORKSPACE/.lockfile-sync/bin/sync-lockfile"
-          out="$RUNNER_TEMP/lockfile-sync.txt"
-          : > "$out"
-          args=(--check --reference "$REFERENCE")
-          status=0
-          if [ "$EVENT" = "pull_request" ] && [ -n "$PR_BASE" ]; then
-            # A failed fetch is reported like a script error (exit 2), never
-            # as drift, even if git exits 1. Its output only goes into the
-            # summary when it fails.
-            fetch_log="$RUNNER_TEMP/lockfile-base-fetch.txt"
-            if git fetch --no-tags --depth=1 origin "$PR_BASE" > "$fetch_log" 2>&1; then
-              cat "$fetch_log"
-              base="$RUNNER_TEMP/lockfile-base"
-              mkdir -p "$base"
-              # A file the base branch doesn't have is simply left out.
-              for f in Gemfile.lock .ruby-version; do
-                git show "$PR_BASE:./$DIR/$f" > "$base/$f" 2>/dev/null || rm -f "$base/$f"
-              done
-              args+=(--baseline "$base")
-            else
-              rc=$?
-              tee -a "$out" < "$fetch_log"
-              echo "Couldn't fetch the pull request's base commit $PR_BASE (git exit $rc)." | tee -a "$out"
-              status=2
-            fi
-          fi
-          if [ "$status" -eq 0 ]; then
-            set +e
-            # stderr too: the script reports its own failures there.
-            ruby "$script" "${args[@]}" "$DIR" 2>&1 | tee -a "$out"
-            status=${PIPESTATUS[0]}
-            set -e
-          fi
-          # Exit 1 is drift; any other failure means the check couldn't run.
-          if [ "$status" -eq 1 ]; then
-            {
-              echo "### Gemfile.lock is not aligned with $REFERENCE"
-              echo '```'
-              cat "$out"
-              echo '```'
-              echo 'To align it, run this in the repository and commit the result:'
-              echo '```'
-              echo 'curl -fsSL https://raw.githubusercontent.com/elanthia-online/.github/main/bin/sync-lockfile | ruby -'
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::Gemfile.lock is not aligned with $REFERENCE; see the job summary."
-          elif [ "$status" -ne 0 ]; then
-            {
-              echo "### Couldn't check Gemfile.lock against $REFERENCE"
-              echo '```'
-              cat "$out"
-              echo '```'
-              echo "This isn't drift. If the error above is a network problem, rerun the job."
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::Couldn't check Gemfile.lock against $REFERENCE (exit $status); see the job summary."
-          fi
-          exit "$status"
+        run: .lockfile-sync/bin/lockfile-check
