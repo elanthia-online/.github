@@ -26,6 +26,13 @@ These repositories share one Ruby CI setup and one set of branch protection rule
   bundle exec rspec
   ```
 
+- dr-scripts, scripts and ProfanityFE lock the gems they share with lich-5 at lich-5's versions, with lich-5's Bundler, `PLATFORMS` and `.ruby-version`, and CI's `lockfile` job fails a pull request that moves them away (see [Gem versions follow lich-5](https://github.com/elanthia-online/.github#gem-versions-follow-lich-5)). To check without changing anything, run this at the repository root:
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/elanthia-online/.github/main/bin/sync-lockfile | ruby - --check
+  ```
+
+  It reports all drift, including drift the default branch already has; CI fails a pull request only for drift it adds. Leave `--check` off to align the files.
 - scripts needs some setup first. Install `xmllint` (macOS includes it; on Debian or Ubuntu install `libxml2-utils`), then run `bin/migrate`, which generates the type data most specs read. Specs that read lich-5 look for a checkout in `LICH5_PATH` or a `lich-5` directory next to scripts; CI uses the lich-5 release pinned in its workflow. scripts' CI lints only the files a pull request changes, so run `bundle exec rubocop` on the files you changed.
 - The Ruby version CI uses is in `.ruby-version`.
 - RuboCop is pinned to an exact version in the `Gemfile`; use it through `bundle exec`, because a different version can disagree with CI.

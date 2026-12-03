@@ -4,12 +4,14 @@ Shared CI and repository standards for Elanthia Online projects.
 
 | Path | What it is |
 |---|---|
-| `.github/workflows/ruby-ci.yml` | Shared lint and test workflow. Repos call it from their own `ci.yml`, pinned to a release (see [Versions and releases](#versions-and-releases)). |
+| `.github/workflows/ruby-ci.yml` | Shared lint, test and lockfile workflow. Repos call it from their own `ci.yml`, pinned to a release (see [Versions and releases](#versions-and-releases)). |
 | `rubocop/` | Master copy of the shared RuboCop rules (`base.yml`) and the custom ASCII cop. Each repo keeps a byte-identical copy under `.rubocop/`, and the shared workflow fails if a copy differs. |
 | `rulesets/` | Branch and tag protection definitions. |
 | `bin/apply-rulesets` | Applies the rulesets and shared repository settings. Run by an admin after a change to `rulesets/` merges; see the comment at the top of the script. |
 | `bin/sync-lockfile` | Aligns a repo's `Gemfile.lock` and `.ruby-version` with lich-5's, or checks that they are aligned (`--check`). See the comment at the top of the script. |
-| `.github/workflows/lockfile-sync.yml` | Shared check that runs `bin/sync-lockfile --check`. A repo that adopts it calls it from its own `ci.yml`, pinned to a release like `ruby-ci.yml`, and lists it in `ci-gate`. |
+| `bin/lockfile-check` | Runs `bin/sync-lockfile --check` the way CI needs it (base-branch baseline on pull requests, job summary). Used by the three workflows below. |
+| `.github/workflows/lockfile-sync.yml` | The lockfile check on its own, for a Ruby repo that doesn't call `ruby-ci.yml` (which already runs it). Such a repo calls it from its own `ci.yml`, pinned to a release, and lists it in `ci-gate`. |
+| `.github/workflows/lockfile-drift.yml` | Daily run of the lockfile check over every repo that calls `ruby-ci.yml`. |
 
 Changing the shared RuboCop rules means updating `rubocop/` and the two hashes in `ruby-ci.yml` together (`self-check.yml` enforces this). Each repo then copies the new files in the PR that moves its pin to the release with the change (see below).
 
@@ -46,5 +48,8 @@ lich-5 is the reference for gem versions. Every other Ruby repo locks the gems i
   ```
 
   It needs lich-5's Bundler version installed and prints the `gem install` command if it isn't.
-- On a pull request, `lockfile-sync.yml` fails only if the PR adds drift. A Dependabot bump of a shared gem fails, for example, because that fix belongs in lich-5. Drift the base branch already has is reported but doesn't fail, so a lich-5 update never blocks unrelated PRs.
-- On a push to the default branch, or a scheduled run, any drift fails.
+- Every repo that calls `ruby-ci.yml` gets the check as its `lockfile` job; lich-5 skips it, being the reference. A repo that needs to opt out passes `lockfile-reference: ''`. The job's `lockfile-reference` must be `OWNER/REPO[@REF]`, and a file or directory by that name in the repo fails the check instead of standing in for the reference.
+- When the check fails, the job summary gives the command that fixes it, with the reference and directory that were checked.
+- On a pull request, the check fails only if the PR adds drift. A Dependabot bump of a shared gem fails, for example, because that fix belongs in lich-5. Drift the base branch already has is reported but doesn't fail, so a lich-5 update never blocks unrelated PRs.
+- On a push to the default branch, any drift fails.
+- `lockfile-drift.yml` checks every repo against lich-5's `main` daily, so a lich-5 update shows up here as a failed run for each repo it leaves behind. Add a repo to its list when it starts calling `ruby-ci.yml`.

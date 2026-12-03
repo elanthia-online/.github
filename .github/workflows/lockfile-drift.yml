@@ -1,0 +1,56 @@
+# Daily check that every Ruby repo's Gemfile.lock and .ruby-version are still
+# aligned with lich-5's. The lockfile job in ruby-ci.yml fails a pull request
+# only for drift the pull request adds, so when lich-5 moves on (a new Ruby, a
+# gem bump) this is where it shows up. A failing repo is fixed by running, in
+# that repo, and committing the result:
+#   curl -fsSL https://raw.githubusercontent.com/elanthia-online/.github/main/bin/sync-lockfile | ruby -
+#
+# The list is the repos that call ruby-ci.yml, minus lich-5 (the reference).
+name: lockfile drift
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    name: drift (${{ matrix.repo }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        repo: [dr-scripts, scripts, ProfanityFE]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            bin/sync-lockfile
+            bin/lockfile-check
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: elanthia-online/${{ matrix.repo }}
+          path: target
+          sparse-checkout: |
+            /Gemfile.lock
+            /.ruby-version
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # The checker's own Ruby, the one self-check tests it under. The
+      # target's .ruby-version is only data here, so a Ruby the action can't
+      # install yet doesn't stop the check (or its skip) from running.
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        with:
+          ruby-version: '4.0'
+      # Run from the target checkout, so the fix command in the summary is
+      # the one to run at that repo's root.
+      - name: Check ${{ matrix.repo }} against lich-5
+        working-directory: target
+        env:
+          REMOTE_REFERENCE: '1'
+        run: ../bin/lockfile-check
