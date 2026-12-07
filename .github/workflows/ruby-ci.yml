@@ -102,7 +102,7 @@ jobs:
             echo "::error::.rubocop/base.yml or .rubocop/cops/ascii_only_source.rb differs from the shared master copy. Copy them from elanthia-online/.github (rubocop/) at the commit this workflow is pinned to."
             exit 1
           }
-      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
         if: needs.changes.outputs.lint == 'true'
         with:
           bundler-cache: true
@@ -150,7 +150,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.test == 'true'
-      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
         if: needs.changes.outputs.test == 'true'
         with:
           bundler-cache: true
@@ -186,7 +186,7 @@ jobs:
       # The checker's own Ruby, the one self-check tests it under. The
       # target's .ruby-version is only data here, so a Ruby the action can't
       # install yet doesn't stop the check (or its skip) from running.
-      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
         with:
           ruby-version: '4.0'
       - name: Check Gemfile.lock and .ruby-version against the reference
